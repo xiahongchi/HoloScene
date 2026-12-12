@@ -18,8 +18,10 @@ from pyhocon import ConfigFactory
 import glob
 from pytorch3d.io import save_obj, load_objs_as_meshes
 from utils.general import load_tex_dict_from_tex_mesh_p3d, solve_intersection
-from utils.sim import start_simulation_app, sim_validation, sim_scene_texture, export_usd_texture
 import pickle
+
+PLY_TO_USD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "threedgrut", "export", "scripts", "ply_to_usd.py")
 import torch
 import subprocess
 from model.gs import GS, SplatfactoOnMeshUCModelConfig
@@ -110,7 +112,7 @@ if __name__ == "__main__":
         
         # Convert PLY to USDZ using subprocess
         try:
-            cmd = ["python", "/home/hongchix/mount/holoscene/src/threedgrut/export/scripts/ply_to_usd.py", ply_path]
+            cmd = [sys.executable, PLY_TO_USD, ply_path]
             result = subprocess.run(cmd, capture_output=True, text=True, check=True)
             print(f"Successfully converted {ply_filename} to USDZ")
             if result.stdout:
@@ -120,7 +122,7 @@ if __name__ == "__main__":
             if e.stderr:
                 print(f"Error details: {e.stderr}")
         except FileNotFoundError:
-            print(f"Error: ply_to_usd.py script not found at /home/hongchix/mount/holoscene/src/threedgrut/export/scripts/ply_to_usd.py")
+            print(f"Error: ply_to_usd.py script not found at {PLY_TO_USD}")
     
     print(f"Completed processing {len(gs_pt_paths)} GS files. USD files saved to {save_usd_dir}")
 

@@ -26,4 +26,5 @@ unzip big-lama.zip
 cd ..
 wget "https://zenodo.org/records/10447888/files/omnidata_dpt_normal_v2.ckpt"
 
-export CPATH=$CPATH:/home/hongchix/mount/holoscene/src/tiny-cuda-nn-include:$CONDA_PREFIX/include
+# run from the repository root
+export CPATH=$CPATH:$PWD/tiny-cuda-nn-include:$CONDA_PREFIX/include

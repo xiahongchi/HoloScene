@@ -18,7 +18,9 @@ from pyhocon import ConfigFactory
 import glob
 from pytorch3d.io import save_obj, load_objs_as_meshes
 from utils.general import load_tex_dict_from_tex_mesh_p3d, solve_intersection
-from utils.sim import start_simulation_app, sim_validation, sim_scene_texture, export_usd_texture
+from utils.sim import start_simulation_app, export_usd_texture
+from utils.physics_profiles import protocol_from_conf
+from utils.scene_units import meters_per_unit_from_conf
 import pickle
 
 
@@ -93,5 +95,6 @@ if __name__ == "__main__":
     print(f"Saved USD files to {save_usd_dir}")
 
     start_simulation_app()
-    export_usd_texture(tex_dict_list, save_usd_dir)
+    # Physics protocol and metric scale: see utils/physics_profiles.py and utils/scene_units.py
+    export_usd_texture(tex_dict_list, save_usd_dir, protocol_from_conf(conf), meters_per_unit_from_conf(conf))
 

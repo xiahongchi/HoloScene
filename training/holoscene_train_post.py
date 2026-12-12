@@ -60,6 +60,7 @@ from model.loss import compute_scale_and_shift_batch
 import copy
 import open3d as o3d
 from utils.sim import start_simulation_app, sim_validation, sim_scene
+from utils.physics_profiles import protocol_from_conf
 
 class HoloSceneTrainPostRunner():
     def __init__(self,**kwargs):
@@ -142,6 +143,14 @@ class HoloSceneTrainPostRunner():
         self.nepochs = int(self.max_total_iters / self.ds_len)
         print('RUNNING FOR {0} EPOCHS'.format(self.nepochs))
 
+        # Physics for the stability checks: protocol = simulator settings + stability criterion
+        # (default "realistic", see utils/physics_profiles.py), and the metric size of one
+        # normalized scene unit (the dataset's scene scale).
+        self.physics_protocol = protocol_from_conf(self.conf)
+        self.meters_per_unit = self.conf.get_float('physics.meters_per_unit', default=None) \
+            or float(self.train_dataset.scene_scale)
+        print('[INFO]: physics protocol {0}, {1:.3f} m per scene unit'.format(
+            self.physics_protocol.name, self.meters_per_unit))
         start_simulation_app()
 
         if len(self.train_dataset.label_mapping) > 0:
@@ -764,7 +773,9 @@ class HoloSceneTrainPostRunner():
         nm_deviated_threshold = 1.05
         lama_inpaint_normal = True
         lama_dilate_iterations = 4
-        stable_orientation_threshold = 8.
+        # self.sim_validation returns the protocol's stability score: < 1 means stable
+        # (for holoscene_legacy the score is rotation / 8 deg, as in the original release).
+        stability_threshold = 1.0
 
         mv_w3d, projs_w3d = make_wonder3D_cameras()
 
@@ -1694,9 +1705,9 @@ class HoloSceneTrainPostRunner():
                                                                          f"{parent_idx:0>2d}_view_{int(view_i):0>2d}_seed_{seed}.ply"))
 
                         coarse_mesh_list_for_phy_test_view_i_seed_i = coarse_mesh_list_for_phy_test + [mesh_recon_view_i_seed_i]
-                        relative_orientation = sim_validation(coarse_mesh_list_for_phy_test_view_i_seed_i)
-                        print("view_i: ", view_i, "seed: ", seed, "relative_orientation: ", relative_orientation)
-                        if relative_orientation < stable_orientation_threshold:
+                        stability_score = self.sim_validation(coarse_mesh_list_for_phy_test_view_i_seed_i)
+                        print("view_i: ", view_i, "seed: ", seed, "stability_score: ", stability_score)
+                        if stability_score < stability_threshold:
                             view_image_dict_list_view_i = view_image_dict_list_view_i + view_image_dict_list_view_i_seed_i
                             if len(descs) > 0:
                                 proj_scale = scale_2
@@ -1754,26 +1765,26 @@ class HoloSceneTrainPostRunner():
                     # debug
                     trimesh.exchange.export.export_mesh(mesh_extracted, os.path.join(self.plots_dir, f"{parent_idx:0>2d}_recon_1.ply"))
 
-                    relative_orientation, relative_trans = sim_validation(coarse_mesh_list_for_phy_test + [mesh_extracted], return_trans=True)
-                    print("finish reconstruction for obj_i: ", obj_i, "relative_orientation: ", relative_orientation)
+                    stability_score, relative_trans = self.sim_validation(coarse_mesh_list_for_phy_test + [mesh_extracted], return_trans=True)
+                    print("finish reconstruction for obj_i: ", obj_i, "stability_score: ", stability_score)
                     print("base_threshold: ", base_threshold, "base_tolarant_trans: ", base_tolarant_trans)
                     print("relative_trans: ", relative_trans, "relative to base offset: ", np.linalg.norm(relative_trans) / base_offset)
 
-                    if relative_orientation >= stable_orientation_threshold:
+                    if stability_score >= stability_threshold:
                         all_mesh_list[obj_i] = mesh_extracted = clean_mesh_floaters_adjust(mesh_extracted)
 
                         # debug
                         trimesh.exchange.export.export_mesh(mesh_extracted, os.path.join(self.plots_dir, f"{parent_idx:0>2d}_recon_2.ply"))
 
-                        relative_orientation, relative_trans = sim_validation(
+                        stability_score, relative_trans = self.sim_validation(
                             coarse_mesh_list_for_phy_test + [mesh_extracted], return_trans=True)
-                        print("finish reconstruction for obj_i: ", obj_i, "relative_orientation: ",
-                              relative_orientation)
+                        print("finish reconstruction for obj_i: ", obj_i, "stability_score: ",
+                              stability_score)
                         print("base_threshold: ", base_threshold, "base_tolarant_trans: ", base_tolarant_trans)
                         print("relative_trans: ", relative_trans, "relative to base offset: ",
                               np.linalg.norm(relative_trans) / base_offset)
 
-                    if relative_orientation < stable_orientation_threshold:
+                    if stability_score < stability_threshold:
                         stable_recon_here = True
                         if base_tolarant_trans > np.linalg.norm(relative_trans) / base_offset:
                             self.mesh_coarse_recon_dict[obj_i] = all_mesh_list[obj_i] = mesh_extracted
@@ -1781,7 +1792,7 @@ class HoloSceneTrainPostRunner():
                     else:
                         print("not stable reconstruction for obj_i: ", obj_i, "adding to recon_candidates")
                         recon_candidates.append({
-                            "relative_orientation": relative_orientation,
+                            "stability_score": stability_score,
                             "mesh": mesh_extracted,
                         })
 
@@ -1832,30 +1843,30 @@ class HoloSceneTrainPostRunner():
                             trimesh.exchange.export.export_mesh(mesh_extracted, os.path.join(self.plots_dir,
                                                                                              f"{parent_idx:0>2d}_recon_1.ply"))
 
-                            relative_orientation, relative_trans = sim_validation(
+                            stability_score, relative_trans = self.sim_validation(
                                 coarse_mesh_list_for_phy_test + [mesh_extracted], return_trans=True)
-                            print("finish reconstruction for obj_i: ", obj_i, "relative_orientation: ",
-                                  relative_orientation)
+                            print("finish reconstruction for obj_i: ", obj_i, "stability_score: ",
+                                  stability_score)
                             print("base_threshold: ", base_threshold, "base_tolarant_trans: ", base_tolarant_trans)
                             print("relative_trans: ", relative_trans, "relative to base offset: ",
                                   np.linalg.norm(relative_trans) / base_offset)
 
-                            if relative_orientation >= stable_orientation_threshold:
+                            if stability_score >= stability_threshold:
                                 all_mesh_list[obj_i] = mesh_extracted = clean_mesh_floaters_adjust(mesh_extracted)
 
                                 # debug
                                 trimesh.exchange.export.export_mesh(mesh_extracted, os.path.join(self.plots_dir,
                                                                                                  f"{parent_idx:0>2d}_recon_2.ply"))
 
-                                relative_orientation, relative_trans = sim_validation(
+                                stability_score, relative_trans = self.sim_validation(
                                     coarse_mesh_list_for_phy_test + [mesh_extracted], return_trans=True)
-                                print("finish reconstruction for obj_i: ", obj_i, "relative_orientation: ",
-                                      relative_orientation)
+                                print("finish reconstruction for obj_i: ", obj_i, "stability_score: ",
+                                      stability_score)
                                 print("base_threshold: ", base_threshold, "base_tolarant_trans: ", base_tolarant_trans)
                                 print("relative_trans: ", relative_trans, "relative to base offset: ",
                                       np.linalg.norm(relative_trans) / base_offset)
 
-                            if relative_orientation < stable_orientation_threshold:
+                            if stability_score < stability_threshold:
                                 stable_recon_here = True
                                 if base_tolarant_trans > np.linalg.norm(relative_trans) / base_offset:
                                     self.mesh_coarse_recon_dict[obj_i] = all_mesh_list[obj_i] = mesh_extracted
@@ -1863,7 +1874,7 @@ class HoloSceneTrainPostRunner():
                             else:
                                 print("not stable reconstruction for obj_i: ", obj_i, "adding to recon_candidates")
                                 recon_candidates.append({
-                                    "relative_orientation": relative_orientation,
+                                    "stability_score": stability_score,
                                     "mesh": mesh_extracted,
                                 })
 
@@ -1920,31 +1931,31 @@ class HoloSceneTrainPostRunner():
                                 trimesh.exchange.export.export_mesh(mesh_extracted, os.path.join(self.plots_dir,
                                                                                                  f"{parent_idx:0>2d}_recon_1.ply"))
 
-                                relative_orientation, relative_trans = sim_validation(
+                                stability_score, relative_trans = self.sim_validation(
                                     coarse_mesh_list_for_phy_test + [mesh_extracted], return_trans=True)
-                                print("finish reconstruction for obj_i: ", obj_i, "relative_orientation: ",
-                                      relative_orientation)
+                                print("finish reconstruction for obj_i: ", obj_i, "stability_score: ",
+                                      stability_score)
                                 print("base_threshold: ", base_threshold, "base_tolarant_trans: ", base_tolarant_trans)
                                 print("relative_trans: ", relative_trans, "relative to base offset: ",
                                       np.linalg.norm(relative_trans) / base_offset)
 
-                                if relative_orientation >= stable_orientation_threshold:
+                                if stability_score >= stability_threshold:
                                     all_mesh_list[obj_i] = mesh_extracted = clean_mesh_floaters_adjust(mesh_extracted)
 
                                     # debug
                                     trimesh.exchange.export.export_mesh(mesh_extracted, os.path.join(self.plots_dir,
                                                                                                      f"{parent_idx:0>2d}_recon_2.ply"))
 
-                                    relative_orientation, relative_trans = sim_validation(
+                                    stability_score, relative_trans = self.sim_validation(
                                         coarse_mesh_list_for_phy_test + [mesh_extracted], return_trans=True)
-                                    print("finish reconstruction for obj_i: ", obj_i, "relative_orientation: ",
-                                          relative_orientation)
+                                    print("finish reconstruction for obj_i: ", obj_i, "stability_score: ",
+                                          stability_score)
                                     print("base_threshold: ", base_threshold, "base_tolarant_trans: ",
                                           base_tolarant_trans)
                                     print("relative_trans: ", relative_trans, "relative to base offset: ",
                                           np.linalg.norm(relative_trans) / base_offset)
 
-                                if relative_orientation < stable_orientation_threshold:
+                                if stability_score < stability_threshold:
                                     stable_recon_here = True
                                     if base_tolarant_trans > np.linalg.norm(relative_trans) / base_offset:
                                         self.mesh_coarse_recon_dict[obj_i] = all_mesh_list[obj_i] = mesh_extracted
@@ -1952,7 +1963,7 @@ class HoloSceneTrainPostRunner():
                                 else:
                                     print("not stable reconstruction for obj_i: ", obj_i, "adding to recon_candidates")
                                     recon_candidates.append({
-                                        "relative_orientation": relative_orientation,
+                                        "stability_score": stability_score,
                                         "mesh": mesh_extracted,
                                     })
 
@@ -1970,8 +1981,8 @@ class HoloSceneTrainPostRunner():
             print("exporting mesh for obj_i: ", obj_i)
             
             if obj_i in failed_object_list:
-                # choose the mesh in recon_candidates with the lowest relative orientation, select that item from the list
-                recon_candidates = sorted(recon_candidates, key=lambda x: x["relative_orientation"])
+                # choose the mesh in recon_candidates with the lowest stability score, select that item from the list
+                recon_candidates = sorted(recon_candidates, key=lambda x: x["stability_score"])
                 print("number of recon_candidates: ", len(recon_candidates))
                 if len(recon_candidates) > 0:
                     self.mesh_coarse_recon_dict[obj_i] = recon_candidates[0]["mesh"]
@@ -2000,7 +2011,17 @@ class HoloSceneTrainPostRunner():
 
         sim_mesh_list = self.solve_intersection()
         print("sim_mesh_list: ", len(sim_mesh_list))
-        sim_scene(sim_mesh_list)
+        sim_scene(sim_mesh_list, self.physics_protocol, self.meters_per_unit)
+
+    def sim_validation(self, mesh_list, return_trans=False):
+        """Stability score of the last mesh on the others (< 1 = stable), and the push-out translation."""
+        result, trans = sim_validation(mesh_list, return_trans=True, protocol=self.physics_protocol,
+                                       meters_per_unit=self.meters_per_unit)
+        disp = "n/a" if result.displacement_m is None else "{0:.3f} m".format(result.displacement_m)
+        print("[physics] {0}: {1} (score {2:.2f}, rotation {3:.1f} deg, displacement {4}) {5}".format(
+            self.physics_protocol.name, "stable" if result.stable else "unstable", result.score,
+            result.rotation_deg, disp, result.reason))
+        return (result.score, trans) if return_trans else result.score
 
     def get_all_meshes(self, epoch, lcc=False):
         obj_mesh_dict = {}

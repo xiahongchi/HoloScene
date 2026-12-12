@@ -1,4 +1,8 @@
-conda activate holoscene
+#!/usr/bin/env bash
+# Run from the repository root. Each stage writes exps/<expname>/<new timestamp>/;
+# --timestamp latest picks the newest folder, i.e. the previous stage.
+set -euo pipefail
+eval "$(conda shell.bash hook)" && conda activate holoscene
 
 data_dir="data_dir/replica/room_0"
 

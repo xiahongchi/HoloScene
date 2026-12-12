@@ -18,7 +18,9 @@ from pyhocon import ConfigFactory
 import glob
 from pytorch3d.io import save_obj, load_objs_as_meshes
 from utils.general import load_tex_dict_from_tex_mesh_p3d, solve_intersection
-from utils.sim import start_simulation_app, sim_validation, sim_scene_texture
+from utils.sim import start_simulation_app, sim_scene_texture
+from utils.physics_profiles import protocol_from_conf
+from utils.scene_units import meters_per_unit_from_conf
 import pickle
 
 
@@ -87,5 +89,5 @@ if __name__ == "__main__":
     ]
 
     start_simulation_app()
-    sim_scene_texture(tex_dict_list)
+    sim_scene_texture(tex_dict_list, protocol_from_conf(conf), meters_per_unit_from_conf(conf))
 

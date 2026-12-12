@@ -78,7 +78,7 @@ export CPATH=$CPATH:./tiny-cuda-nn-include:$CONDA_PREFIX/include
 ```
 
 ## Data
-Please download the preprocessed data at following `./scripts/data_download.sh` and unzip in the `data_dir` folder. The resulting folder structure should be:
+Download and unpack the preprocessed data with `bash scripts/data_download.sh` (or only some datasets: `bash scripts/data_download.sh replica`). The resulting folder structure should be:
 ```
 └── HoloScene
   └── data_dir
@@ -100,6 +100,11 @@ Please download the preprocessed data at following `./scripts/data_download.sh` 
 ```
 
 ## Training and Running
+
+To run every stage on one scene (from the repository root): `bash scripts/run_scene.sh replica room_0`.
+Pass the stages to run as a third argument to resume, e.g. `"post tex gs export"`. Each stage
+writes `exps/<expname>/<timestamp>/` and the next one reads the newest folder (`--timestamp latest`).
+Coding agents: see [`AGENTS.md`](AGENTS.md) and the skills in [`.agents/skills`](.agents/skills).
 
 ### Example: Replica Room 0
 ```bash
@@ -152,6 +157,48 @@ python export/export_usd.py --conf confs/replica/room_0/replica_room_0_tex.conf 
 python export/export_gs_usd.py --conf confs/replica/room_0/replica_room_0_tex.conf \
     --timestamp latest
 ```
+
+## Physics settings
+The stability check during post-processing (Stage 2) and the exported USD assets use a physics
+*protocol*: simulator settings plus a stability criterion. They are defined in
+[`utils/physics_profiles.py`](utils/physics_profiles.py) and mirror SAGE's:
+
+| Protocol | Physics | Stable if (after a 2 s settle) |
+|---|---|---|
+| `realistic` (default) | friction 0.5 bound as a physics material, PhysX default damping, 5 mm contact offset, real gravity in meters, fixed 1/60 s steps | 5 s: moves < 1 cm and rotates < 5° |
+| `realistic_strict` | as `realistic` | 10 s: < 5 mm and < 0.01 rad |
+| `scenesmith_like` | friction 1.0 | 5 s: < 1 cm and < 0.1 rad |
+| `simnetpp_like` | friction 1.0, convex decomposition | 10 s: < 5 mm and < 0.01 rad |
+| `embodiedstudio_like` | as `realistic` | 5 s, peak: < max(1 cm, min(2 cm, 2% of the bbox diagonal)) and < 0.1 rad |
+| `rest3d_like` | 6/1 solver iterations | 2 s: < 0.1 m and < 0.1 rad |
+| `holoscene_legacy` | the original release | rotation < 8° after 1 s (no settle); only for reproducing old results |
+
+The "_like" protocols copy other papers' thresholds inside PhysX; they are not those papers'
+simulators. During the settle, the candidate may drop by its push-out distance plus 10 cm. It
+fails if it moves further or rotates more than 10°, which means it fell or slid off.
+
+Choose a protocol with `HOLOSCENE_PHYSICS_PROTOCOL=<name or path/to/protocol.json>`, or in the config:
+```
+physics {
+    protocol = realistic
+    criterion { max_rotation_deg = 8.0 }   # optional overrides
+    physics { static_friction = 0.8 }      # optional overrides
+    # meters per normalized scene unit; default: the dataset's scene scale (metric poses assumed)
+    # meters_per_unit = 7.17
+}
+```
+A JSON protocol is `{"base": "realistic", "name": "mine", "physics": {...}, "criterion": {...}}`.
+
+HoloScene works in normalized coordinates (camera centers scaled to unit extent). For physics,
+one unit is `scene_scale` meters (computed from `transforms.json`, which is metric for Replica,
+ScanNet++ and Gibson). If your poses are not metric (for example, COLMAP on your own video), set
+`physics.meters_per_unit`. Exported USD assets are written in meters (`metersPerUnit = 1`, Y up).
+
+Why the legacy settings are no longer the default:
+- Linear/angular damping of 50/200 keeps bodies from moving within the check.
+- The friction value (1e20) was not bound as a physics material, so PhysX ignored it.
+- The scene was simulated in normalized units, so gravity was about `scene_scale` times too
+  strong (about 7 g for Replica room 0) and the 0.4 contact offset was meters-scale.
 
 ## Acknowledgements
 We thank the authors of:
